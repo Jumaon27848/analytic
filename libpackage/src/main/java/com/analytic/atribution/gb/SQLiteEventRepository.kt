@@ -34,10 +34,11 @@ internal class SQLiteEventRepository(
         db.insert("events", null, values)
     }
 
-    fun delete(events: List<Event>) {
+    /** @return Number of deleted rows. */
+    fun delete(events: List<Event>): Int {
         val selection: String = "uuid IN (" + events.joinToString(",") { "?" } + ")"
         val selectionArgs: Array<String> = events.map { it.uuid }.toTypedArray()
-        db.delete("events", selection, selectionArgs)
+        return db.delete("events", selection, selectionArgs)
     }
 
     fun get(limit: Int): List<Event> {

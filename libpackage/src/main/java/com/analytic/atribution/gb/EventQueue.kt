@@ -43,6 +43,11 @@ internal class EventQueue(
     private var lastFailedFlushTime: Long = 0
     private var consecutiveFailures: Int = 0
 
+    private companion object {
+        /** Most uuids [flush] remembers to detect events that were not deleted. */
+        const val MAX_FLUSHED_UUIDS = 1000
+    }
+
     suspend fun enqueue2(event: Event) {
         if (repository.stats().first >= Constants.LOCAL_EVENT_LIMIT) {
             Log.w(Constants.LOG_TAG, "Local events limit (${Constants.LOCAL_EVENT_LIMIT}) reached")
@@ -59,12 +64,27 @@ internal class EventQueue(
         }
         if (!flushLock.tryLock()) return
         try {
+            // Events sent and deleted during this flush. One of them coming back from the repository means
+            // the delete did not work: without this check the loop would resend it with no pause.
+            val flushedUuids: MutableSet<String> = HashSet()
             while (repository.stats().first >= flushBatchMinSize) {
                 val events: List<Event> = repository.get(limit = flushBatchSize)
                 if (events.isEmpty()) break
                 try {
+                    if (events.any { it.uuid in flushedUuids }) {
+                        throw IllegalStateException("Flushed events are still in the local queue")
+                    }
                     sendEvents(events)
-                    repository.delete(events)
+                    if (repository.delete(events) == 0) {
+                        throw IllegalStateException("Flushed events were not deleted from the local queue")
+                    }
+                    events.mapTo(flushedUuids) { it.uuid }
+                    // Bounded memory: past the limit only the batch just deleted is kept, it's the one most
+                    // likely to come back if the delete did not work.
+                    if (flushedUuids.size > MAX_FLUSHED_UUIDS) {
+                        flushedUuids.clear()
+                        events.mapTo(flushedUuids) { it.uuid }
+                    }
                 } catch (e: Exception) {
                     consecutiveFailures++
                     lastFailedFlushTime = System.currentTimeMillis()
@@ -73,6 +93,9 @@ internal class EventQueue(
                 }
                 consecutiveFailures = 0
                 Log.i(Constants.LOG_TAG, events.size.toString() + " events flushed")
+                // A partial batch took everything that was queued. Events that arrived while it was being sent
+                // wait for the next checkFlush and its thresholds, instead of going one request each.
+                if (events.size < flushBatchSize) break
             }
         } finally {
             flushLock.unlock()
