@@ -15,7 +15,7 @@ publishing {
         release(MavenPublication) {
             groupId = 'com.analytic.atribution.gb'
             artifactId = 'gpanalytic'
-            version = '3.2.0'
+            version = '4.0.0'
 
             afterEvaluate {
                 from components.release
