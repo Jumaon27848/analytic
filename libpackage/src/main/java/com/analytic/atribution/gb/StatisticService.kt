@@ -222,6 +222,13 @@ internal class StatisticService(private val context: Context) {
     }
 
     private suspend fun fetchAndStartClarity(api: StatisticServerAPI) {
+        if (!ClarityManager.isAvailable) {
+            Log.i(Constants.LOG_TAG, "Clarity disabled: SDK is not in the app's dependencies")
+            if (!clarityInfoDeferred.isCompleted) {
+                clarityInfoDeferred.complete(ClarityInfo.EMPTY)
+            }
+            return
+        }
         val prefs = sharedPreferences(context)
         val now = System.currentTimeMillis()
         val cachedRaw: String? = prefs.getString(CLARITY_CONFIG_KEY, null)
@@ -313,7 +320,14 @@ internal class StatisticService(private val context: Context) {
             currentData.firebaseMessagingId = FirebaseInstallations.getInstance().id.await()
             currentData.firebaseToken = null
         } else {
-            currentData.firebaseToken = FirebaseMessaging.getInstance().token.await()
+            // Fails without Google Play services (MISSING_INSTANCEID_SERVICE), e.g. on AOSP
+            // emulators. The rest of the user data is still worth sending, so go on without a token.
+            currentData.firebaseToken = try {
+                FirebaseMessaging.getInstance().token.await()
+            } catch (e: Exception) {
+                Log.w(Constants.LOG_TAG, "Failed to get FCM token, sending user without it", e)
+                null
+            }
             currentData.firebaseMessagingId = null
         }
         currentData.libID = getLibId(context).let { id -> if (!id.isNullOrEmpty()) id else null }

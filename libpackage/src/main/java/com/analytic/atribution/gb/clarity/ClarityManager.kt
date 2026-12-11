@@ -14,11 +14,26 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Init only when the console-supplied projectId is non-empty AND the first activity created in the process
  * is one of the host's launcher activities. Initializes at most once per process.
+ *
+ * The Clarity SDK is a compileOnly dependency: the host app adds it only if it uses Clarity. Nothing
+ * here touches Clarity classes unless [isAvailable].
  */
 internal class ClarityManager(
     private val context: Context,
     private val activityPackageWatcher: ActivityPackageWatcher,
 ) {
+
+    companion object {
+        /** Whether the host app has the Clarity SDK on its classpath. */
+        val isAvailable: Boolean by lazy {
+            try {
+                Class.forName("com.microsoft.clarity.Clarity", false, ClarityManager::class.java.classLoader)
+                true
+            } catch (e: ClassNotFoundException) {
+                false
+            }
+        }
+    }
 
     private val initialized = AtomicBoolean(false)
 

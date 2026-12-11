@@ -10,7 +10,8 @@ import com.microsoft.clarity.modifiers.clarityMask as microsoftClarityMask
  * host app does not need to depend on `com.microsoft.clarity:clarity-compose` directly.
  *
  * Safe to call regardless of whether Clarity has been initialized — when the SDK is not
- * active the modifier is effectively a no-op (Clarity itself ignores the directive).
+ * active the modifier is effectively a no-op (Clarity itself ignores the directive). When the
+ * host app doesn't have the Clarity SDK at all, the modifier is returned unchanged.
  *
  * Usage:
  * ```
@@ -20,4 +21,5 @@ import com.microsoft.clarity.modifiers.clarityMask as microsoftClarityMask
  * )
  * ```
  */
-fun Modifier.gpClarityMask(): Modifier = this.microsoftClarityMask()
+fun Modifier.gpClarityMask(): Modifier =
+    if (ClarityManager.isAvailable) this.microsoftClarityMask() else this

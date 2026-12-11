@@ -68,8 +68,10 @@ dependencies {
     implementation "com.android.installreferrer:installreferrer:2.2"
 
     // Microsoft Clarity (session replay). clarity-compose includes the core SDK and
-    // the Compose Modifier extensions.
-    implementation "com.microsoft.clarity:clarity-compose:3.8.1"
+    // the Compose Modifier extensions. Optional: compileOnly, so it doesn't end up in every
+    // app. An app that uses Clarity adds the same dependency itself; without it Clarity stays
+    // disabled (see ClarityManager.isAvailable).
+    compileOnly "com.microsoft.clarity:clarity-compose:3.8.1"
     // Compose UI is required at compile time for the Modifier extension. Marked
     // compileOnly so consuming apps (which already bring their own Compose) decide
     // the runtime version. Range matches Clarity 3.8.x's transitive dep.
