@@ -28,6 +28,10 @@ import org.json.JSONObject
  * flush. The queue does not have internal retry mechanism, either [checkFlush] or [enqueue2] must be
  * called for the next attempt to happen.
  * @param flushMaxRetryIntervalMs Upper bound for the backoff interval.
+ * @param path Path of the request after `/users/<firebase id>`.
+ * @param bodyKey Key of the event list in the request body.
+ * @param localLimit Most events kept locally; new ones are dropped above it.
+ * @param serialize Event as an item of the request body.
  */
 internal class EventQueue(
     private val context: Context,
@@ -38,6 +42,10 @@ internal class EventQueue(
     private val flushIntervalMs: Long,
     private val flushRetryIntervalMs: Long,
     private val flushMaxRetryIntervalMs: Long,
+    private val path: String = "event",
+    private val bodyKey: String = "events",
+    private val localLimit: Int = Constants.LOCAL_EVENT_LIMIT,
+    private val serialize: (Event) -> JSONObject = Event::toJson,
 ) {
     private val flushLock = Mutex()
     private var lastFailedFlushTime: Long = 0
@@ -49,8 +57,8 @@ internal class EventQueue(
     }
 
     suspend fun enqueue2(event: Event) {
-        if (repository.stats().first >= Constants.LOCAL_EVENT_LIMIT) {
-            Log.w(Constants.LOG_TAG, "Local events limit (${Constants.LOCAL_EVENT_LIMIT}) reached")
+        if (repository.stats().first >= localLimit) {
+            Log.w(Constants.LOG_TAG, "Local $path limit ($localLimit) reached")
         } else {
             repository.save(event)
         }
@@ -88,11 +96,11 @@ internal class EventQueue(
                 } catch (e: Exception) {
                     consecutiveFailures++
                     lastFailedFlushTime = System.currentTimeMillis()
-                    Log.e(Constants.LOG_TAG, "Failed to flush events, next attempt in ${retryIntervalMs()} ms", e)
+                    Log.e(Constants.LOG_TAG, "Failed to flush $path, next attempt in ${retryIntervalMs()} ms", e)
                     break
                 }
                 consecutiveFailures = 0
-                Log.i(Constants.LOG_TAG, events.size.toString() + " events flushed")
+                Log.i(Constants.LOG_TAG, "${events.size} $path flushed")
                 // A partial batch took everything that was queued. Events that arrived while it was being sent
                 // wait for the next checkFlush and its thresholds, instead of going one request each.
                 if (events.size < flushBatchSize) break
@@ -122,10 +130,10 @@ internal class EventQueue(
     private suspend fun sendEvents(events: List<Event>) {
         val analyticAppID: String = FirebaseAnalytics.getInstance(context).appInstanceId.await()
         api.makeRequest(
-            "/users/$analyticAppID/event",
+            "/users/$analyticAppID/$path",
             HTTP.Method.POST,
             JSONObject(mapOf(
-                "events" to JSONArray(events.map { it.toJson() })
+                bodyKey to JSONArray(events.map(serialize))
             )).toString()
         )
     }

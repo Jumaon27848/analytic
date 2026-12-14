@@ -54,8 +54,12 @@ internal class StatisticService(private val context: Context) {
     private val sessionTracker = SessionTracker(context) { triggerUserUpdate() }
     private val workerKey = "worker_enqueued"
     private val eventLightQueue = mutableListOf<Event>()
+    private val adRequestLightQueue = mutableListOf<Event>()
     private var api: StatisticServerAPI? = null
     private var eventQueue: EventQueue? = null
+    // Ad load attempts: own queue and database, so their volume neither delays nor crowds out custom events.
+    private var adRequestQueue: EventQueue? = null
+    private val appVersionName: String? by lazy { getAppVersion(context).second }
 
     fun setHost(host: String, secure: Boolean, facebookAppId: String?) {
         sharedPreferences(context)
@@ -89,6 +93,20 @@ internal class StatisticService(private val context: Context) {
             queue.enqueue2(event)
             Log.d(Constants.LOG_TAG, "Event \"${event.name2}\" added to the queue")
         }
+    }
+
+    /** @param attempt Fields of the attempt; package, platform and versions are added here. */
+    fun enqueueAdRequest(attempt: Event) {
+        attempt.parameters2
+            .put("package", context.packageName)
+            .put("platform", "android")
+            .put("app_version", appVersionName)
+            .put("hamon_version", Constants.LIB_VERSION)
+        val queue: EventQueue = adRequestQueue ?: run {
+            adRequestLightQueue.add(attempt)
+            return
+        }
+        scope.launch { queue.enqueue2(attempt) }
     }
 
     fun init() {
@@ -139,6 +157,20 @@ internal class StatisticService(private val context: Context) {
                     10.seconds.inWholeMilliseconds,
                     15.minutes.inWholeMilliseconds,
                 )
+                adRequestQueue = EventQueue(
+                    context,
+                    api,
+                    SQLiteEventRepository(context, "ad_requests.db"),
+                    100,
+                    50,
+                    30.seconds.inWholeMilliseconds,
+                    10.seconds.inWholeMilliseconds,
+                    15.minutes.inWholeMilliseconds,
+                    path = "ad_requests",
+                    bodyKey = "ad_requests",
+                    localLimit = 5000,
+                    serialize = ::adRequestJson,
+                )
                 if (eventLightQueue.isNotEmpty()) {
                     scope.launch {
                         eventLightQueue.forEach{ event ->
@@ -148,13 +180,22 @@ internal class StatisticService(private val context: Context) {
                         eventLightQueue.clear()
                     }
                 }
-                scope.launch {
-                    while (true) {
-                        delay(3000L)
-                        try {
-                            eventQueue!!.checkFlush()
-                        } catch (e: Exception) {
-                            Log.e(Constants.LOG_TAG, "Failed to call checkFlush", e)
+                if (adRequestLightQueue.isNotEmpty()) {
+                    scope.launch {
+                        adRequestLightQueue.forEach { adRequestQueue!!.enqueue2(it) }
+                        adRequestLightQueue.clear()
+                    }
+                }
+                // A loop per queue: a slow flush of one does not hold the other.
+                for (queue in listOf(eventQueue!!, adRequestQueue!!)) {
+                    scope.launch {
+                        while (true) {
+                            delay(3000L)
+                            try {
+                                queue.checkFlush()
+                            } catch (e: Exception) {
+                                Log.e(Constants.LOG_TAG, "Failed to call checkFlush", e)
+                            }
                         }
                     }
                 }
@@ -450,3 +491,9 @@ internal class StatisticService(private val context: Context) {
         }
     }
 }
+
+/** Item of POST /users/<id>/ad_requests: the attempt's fields, its uuid and time (Unix ms). */
+private fun adRequestJson(event: Event): JSONObject =
+    JSONObject(event.parameters2.toString())
+        .put("uuid", event.uuid)
+        .put("timestamp", event.timestamp2)

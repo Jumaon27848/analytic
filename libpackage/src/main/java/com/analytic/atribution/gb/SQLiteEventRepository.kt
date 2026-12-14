@@ -7,11 +7,13 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONObject
 
+/** @param dbName Database file: each queue has its own. */
 internal class SQLiteEventRepository(
     private val context3: Context,
+    dbName: String = "events.db",
 ) {
     private val db get() = helper.writableDatabase
-    private val helper = object : SQLiteOpenHelper(context3, "events.db", null, 1) {
+    private val helper = object : SQLiteOpenHelper(context3, dbName, null, 1) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
                 "CREATE TABLE events (uuid TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, name TEXT NOT NULL, parameters TEXT NOT NULL)"

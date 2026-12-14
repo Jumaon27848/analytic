@@ -3,9 +3,13 @@ package com.analytic.atribution.gb
 import android.os.Bundle
 import android.view.View
 import com.analytic.atribution.gb.clarity.ClarityInfo
+import com.applovin.mediation.MaxAd
+import com.applovin.mediation.MaxAdFormat
+import com.applovin.mediation.MaxError
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Caller friendly API of the analytic library. All methods can be called from any context,
@@ -90,6 +94,129 @@ object GPAnalytic {
             val service = Locator.resolve<StatisticService>()
             service.enqueueEvent(event)
         }
+    }
+
+    /**
+     * Reports an ad load attempt, successful or not, for fill rate by user, format and network.
+     * Call it in every load callback, including retries and banner auto refresh. Attempts are
+     * sent in batches through their own local queue, so the ones made offline are sent later.
+     *
+     * With AppLovin MAX use [onMaxAdLoaded] and [onMaxAdLoadFailed] instead: they fill the fields
+     * from MAX objects.
+     *
+     * @param mediation Mediation, e.g. `max`.
+     * @param loaded Whether the ad loaded.
+     * @param format One of `appopen`, `inter`, `banner`, `mrec`, `rewarded`, `native`.
+     * @param adUnitId Ad unit id.
+     * @param adUnitName Name of the ad unit, if the app knows it.
+     * @param errorCode Error code of a failed load.
+     * @param errorMessage Error message of a failed load.
+     * @param winnerNetwork Network that filled a successful load.
+     * @param latencyMs Load time in milliseconds.
+     * @param timestamp When the load finished. Defaults to [System.currentTimeMillis]
+     */
+    @JvmOverloads
+    fun sendAdRequest(
+        mediation: String,
+        loaded: Boolean,
+        format: String? = null,
+        adUnitId: String? = null,
+        adUnitName: String? = null,
+        errorCode: Int? = null,
+        errorMessage: String? = null,
+        winnerNetwork: String? = null,
+        latencyMs: Long? = null,
+        timestamp: Long? = null,
+    ) {
+        val parameters = JSONObject()
+            .put("mediation", mediation)
+            .put("result", if (loaded) "loaded" else "failed")
+            .put("format", format)
+            .put("ad_unit_id", adUnitId)
+            .put("ad_unit_name", adUnitName)
+            .put("error_code", errorCode)
+            .put("error_message", errorMessage)
+            .put("winner_network", winnerNetwork)
+            .put("latency_ms", latencyMs)
+        val attempt = Event(
+            UUID.randomUUID().toString(),
+            timestamp ?: System.currentTimeMillis(),
+            "ad_request",
+            parameters
+        )
+        scope.launch {
+            Locator.resolve<StatisticService>().enqueueAdRequest(attempt)
+        }
+    }
+
+    /** Format of each MAX ad unit, from the loads seen so far: a failed load has no MaxAd. */
+    private val maxUnitFormats = ConcurrentHashMap<String, String>()
+
+    /**
+     * Ad load attempt of AppLovin MAX, see [sendAdRequest]. Call from `onAdLoaded` of every
+     * `MaxAdListener` and `MaxAdViewAdListener` (banners and MRECs call it on every auto refresh).
+     *
+     * The MAX SDK is a compileOnly dependency: an app without MAX never calls this, and nothing
+     * of MAX is loaded.
+     *
+     * @param ad The loaded ad.
+     * @param adUnitName Name of the ad unit, if the app knows it.
+     */
+    @JvmOverloads
+    fun onMaxAdLoaded(ad: MaxAd, adUnitName: String? = null) {
+        val format: String? = maxFormatName(ad.format)
+        if (format != null) maxUnitFormats[ad.adUnitId] = format
+        sendAdRequest(
+            mediation = "max",
+            loaded = true,
+            format = format,
+            adUnitId = ad.adUnitId,
+            adUnitName = adUnitName,
+            winnerNetwork = ad.networkName,
+            latencyMs = ad.requestLatencyMillis,
+        )
+    }
+
+    /**
+     * Failed ad load of AppLovin MAX, see [onMaxAdLoaded]. Call from `onAdLoadFailed`.
+     *
+     * @param adUnitId Ad unit id from the callback.
+     * @param error Error from the callback.
+     * @param format Format of the ad unit. Optional: without it the format of the unit's last
+     * successful load in this process is used, if there was one.
+     * @param adUnitName Name of the ad unit, if the app knows it.
+     */
+    @JvmOverloads
+    fun onMaxAdLoadFailed(
+        adUnitId: String,
+        error: MaxError,
+        format: MaxAdFormat? = null,
+        adUnitName: String? = null,
+    ) {
+        val formatName: String? = format?.let { maxFormatName(it) } ?: maxUnitFormats[adUnitId]
+        if (format != null && formatName != null) maxUnitFormats[adUnitId] = formatName
+        sendAdRequest(
+            mediation = "max",
+            loaded = false,
+            format = formatName,
+            adUnitId = adUnitId,
+            adUnitName = adUnitName,
+            errorCode = error.code,
+            errorMessage = error.message,
+            latencyMs = error.requestLatencyMillis,
+        )
+    }
+
+    /** Format names of the table `general_ad_requests_raw`. */
+    private fun maxFormatName(format: MaxAdFormat?): String? = when (format) {
+        MaxAdFormat.APP_OPEN -> "appopen"
+        MaxAdFormat.INTERSTITIAL -> "inter"
+        // Leader is the tablet banner
+        MaxAdFormat.BANNER, MaxAdFormat.LEADER -> "banner"
+        MaxAdFormat.MREC -> "mrec"
+        MaxAdFormat.REWARDED -> "rewarded"
+        MaxAdFormat.NATIVE -> "native"
+        else -> format?.label?.lowercase()
     }
 
     /**

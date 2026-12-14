@@ -13,3 +13,7 @@
 # protobuf-javalite (transitive Clarity dep, reflection-heavy)
 -keep class com.google.protobuf.** { *; }
 -dontwarn com.google.protobuf.**
+
+# AppLovin MAX: compileOnly, used only by GPAnalytic.onMaxAdLoaded / onMaxAdLoadFailed. Without it R8
+# fails the build of an app that has no MAX on missing classes.
+-dontwarn com.applovin.**

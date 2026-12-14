@@ -76,4 +76,8 @@ dependencies {
     // compileOnly so consuming apps (which already bring their own Compose) decide
     // the runtime version. Range matches Clarity 3.8.x's transitive dep.
     compileOnly "androidx.compose.ui:ui:1.5.4"
+
+    // AppLovin MAX, only for GPAnalytic.onMaxAdLoaded / onMaxAdLoadFailed: compileOnly, an app
+    // without MAX does not get it and never calls them (consumer-rules.pro: -dontwarn for R8).
+    compileOnly "com.applovin:applovin-sdk:13.0.1"
 }
